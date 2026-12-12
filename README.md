@@ -56,7 +56,7 @@ If you want a version using TreeTagger, a <a rel="wrapper" href="https://perso.l
 		- [X] greater-than operator
 		- [X] less-than operator
 		- [X] like operator
-		- [ ] between operator (not 100% efficient)
+		- [X] between operator with two explicit bounds
 	- [X] aggregate functions
 		- [X] sum in condition
 		- [X] avg in condition
@@ -129,6 +129,22 @@ python ln2sql/ln2sql_gui.py
 a window like the one below will appear:
 <p align="center"><img src="https://raw.githubusercontent.com/FerreroJeremy/ln2sql/master/docs/graphical_user_interface.png" width="600"></p>
 
+## Filters and ranges
+
+Run the package directly with `python3 -m ln2sql` or use the existing
+`python3 -m ln2sql.main` command.
+
+```sh
+python3 -m ln2sql -d database_store/city.sql -l lang_store/english.csv -i "Show id of emp where score is between -2.5 and 8.5 or score is greater than 12"
+python3 -m ln2sql -d database_store/hotel.sql -l lang_store/french.csv -i "Montre le client dont age est entre 18 et 35 et nom est Martin"
+```
+
+A range includes both bounds. Use a decimal point and quote multiword values
+or values containing keywords such as `"City is Order"`. Double an apostrophe
+inside a single-quoted value. The configured stopword list preserves comparison
+keywords. Review the generated SQL before using it. The parser normalizes case
+and accents and cannot resolve every natural-language ambiguity.
+
 ## JSON output
 
 Use `-j output.json` to replace the output with one UTF-8 JSON document.
@@ -136,7 +152,12 @@ A single parsed query produces an object. Multiple queries produce an array
 in parser order. No queries produce an empty array. In Python, use
 `query.to_dict()` to access the same structure without file I/O.
 
-Run `python -m pytest` for the parser, thesaurus and JSON regression tests.
+For `BETWEEN` and `NOT BETWEEN`, the condition's `value` is a two-element
+array of SQL literals. Other operators retain a single value. An incomplete
+comparison or a failed write leaves the previous JSON export intact. When
+writers share a path, the last successful replacement wins.
+
+Run `python -m pytest` for the parser, in-memory SQLite, thesaurus and JSON regression tests.
 
 With the following input:
 ```

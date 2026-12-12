@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 
 from .constants import Color
 
@@ -14,8 +16,23 @@ def write_queries(queries, filename):
     results = [query.to_dict() for query in queries]
     payload = results[0] if len(results) == 1 else results
     content = json.dumps(payload, ensure_ascii=False, indent=2)
-    with open(filename, "w", encoding="utf-8") as output:
-        output.write(content + "\n")
+    # A reader must never see half a query, even if a concurrent export
+    # fails. Keep the temporary file in the same directory for atomic replace.
+    target = os.path.abspath(filename)
+    temp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                         dir=os.path.dirname(target), delete=False) as output:
+            temp_name = output.name
+            output.write(content + "\n")
+        os.replace(temp_name, target)
+        temp_name = None
+    finally:
+        if temp_name is not None:
+            try:
+                os.unlink(temp_name)
+            except FileNotFoundError:
+                pass
 
 
 class _JsonClause:
@@ -196,14 +213,17 @@ class Condition(_JsonClause):
             return Color.BOLD + str(column_type) + '(' + Color.END + self.column + Color.BOLD + ')' + Color.END
 
     def get_pretty_operator(self, operator):
-        if operator == 'BETWEEN':
-            return Color.BOLD + 'BETWEEN' + Color.END + ' OOV ' + Color.BOLD + 'AND' + Color.END
-        else:
-            return Color.BOLD + operator + Color.END
+        return Color.BOLD + operator + Color.END
 
     def __str__(self):
+        if self.operator in ('BETWEEN', 'NOT BETWEEN'):
+            if not isinstance(self.value, (tuple, list)) or len(self.value) != 2:
+                raise ValueError("BETWEEN needs exactly two values.")
+            value = str(self.value[0]) + ' ' + Color.BOLD + 'AND' + Color.END + ' ' + str(self.value[1])
+        else:
+            value = str(self.value)
         return str(self.get_column_with_type_operation(self.column, self.column_type)) + ' ' + str(
-            self.get_pretty_operator(self.operator)) + ' ' + str(self.value)
+            self.get_pretty_operator(self.operator)) + ' ' + value
 
     def to_dict(self):
         condition = {

@@ -1,6 +1,4 @@
 import re
-import string
-import sys
 import unicodedata
 import functools
 from threading import Thread
@@ -323,64 +321,27 @@ class WhereParser(Thread):
             return None
 
     def predict_operator(self, current_column_offset, next_column_offset):
-        interval_offset = list(range(current_column_offset, next_column_offset))
+        def found(offsets):
+            return any(current_column_offset <= index < next_column_offset for index in offsets)
 
-        if (len(self.intersect(interval_offset, self.negation_keyword_offset)) >= 1) and (
-                    len(self.intersect(interval_offset, self.greater_keyword_offset)) >= 1):
-            return '<'
-        elif (len(self.intersect(interval_offset, self.negation_keyword_offset)) >= 1) and (
-                    len(self.intersect(interval_offset, self.less_keyword_offset)) >= 1):
-            return '>'
-        if (len(self.intersect(interval_offset, self.less_keyword_offset)) >= 1):
-            return '<'
-        elif (len(self.intersect(interval_offset, self.greater_keyword_offset)) >= 1):
-            return '>'
-        elif (len(self.intersect(interval_offset, self.between_keyword_offset)) >= 1):
-            return 'BETWEEN'
-        elif (len(self.intersect(interval_offset, self.negation_keyword_offset)) >= 1):
-            return '!='
-        elif (len(self.intersect(interval_offset, self.like_keyword_offset)) >= 1):
-            return 'LIKE'
-        else:
-            return '='
+        negated = found(self.negation_keyword_offset)
+        if found(self.between_keyword_offset):
+            return 'NOT BETWEEN' if negated else 'BETWEEN'
+        if found(self.less_keyword_offset):
+            return '>=' if negated else '<'
+        if found(self.greater_keyword_offset):
+            return '<=' if negated else '>'
+        if found(self.like_keyword_offset):
+            return 'NOT LIKE' if negated else 'LIKE'
+        return '!=' if negated else '='
 
     def predict_junction(self, previous_column_offset, current_column_offset):
-        interval_offset = list(range(previous_column_offset, current_column_offset))
-        junction = 'AND'
-        if (len(self.intersect(interval_offset, self.disjunction_keyword_offset)) >= 1):
+        if any(previous_column_offset < index < current_column_offset for index in self.disjunction_keyword_offset):
             return 'OR'
-        elif (len(self.intersect(interval_offset, self.junction_keyword_offset)) >= 1):
-            return 'AND'
-
-        first_encountered_junction_offset = -1
-        first_encountered_disjunction_offset = -1
-
-        for offset in self.junction_keyword_offset:
-            if offset >= current_column_offset:
-                first_encountered_junction_offset = offset
-                break
-
-        for offset in self.disjunction_keyword_offset:
-            if offset >= current_column_offset:
-                first_encountered_disjunction_offset = offset
-                break
-
-        if first_encountered_junction_offset >= first_encountered_disjunction_offset:
-            return 'AND'
-        else:
-            return 'OR'
-
-    def uniquify(self, list):
-        already = []
-        for element in list:
-            if element not in already:
-                already.append(element)
-        return already
+        return 'AND'
 
     def run(self):
-        number_of_where_columns = 0
         columns_of_where = []
-        offset_of = {}
         column_offset = []
         self.count_keyword_offset = []
         self.sum_keyword_offset = []
@@ -395,85 +356,33 @@ class WhereParser(Thread):
         self.negation_keyword_offset = []
         self.like_keyword_offset = []
 
+        keyword_groups = [
+            (getattr(self, name + '_keywords'), getattr(self, name + '_keyword_offset'))
+            for name in ('count', 'sum', 'average', 'max', 'min', 'greater', 'less',
+                         'between', 'junction', 'disjunction', 'negation', 'like')
+        ]
         for phrase in self.phrases:
-            phrase_offset_string = ''
+            lower = [word.lower() for word in phrase]
             for i in range(0, len(phrase)):
                 for table_name in self.database_dico:
                     columns = self.database_object.get_table_by_name(table_name).get_columns()
                     for column in columns:
                         if (phrase[i] == column.name) or (phrase[i] in column.equivalences):
-                            number_of_where_columns += 1
                             columns_of_where.append(column.name)
-                            offset_of[phrase[i]] = i
                             column_offset.append(i)
                             break
                     else:
                         continue
                     break
 
-                phrase_keyword = str(phrase[i]).lower()  # for robust keyword matching
-                phrase_offset_string += phrase_keyword + " "
-
-                for keyword in self.count_keywords:
-                    if keyword in phrase_offset_string :    # before the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.count_keyword_offset.append(i)
-
-                for keyword in self.sum_keywords:
-                    if keyword in phrase_offset_string :    # before the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.sum_keyword_offset.append(i)
-
-                for keyword in self.average_keywords:
-                    if keyword in phrase_offset_string :    # before the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.average_keyword_offset.append(i)
-
-                for keyword in self.max_keywords:
-                    if keyword in phrase_offset_string :    # before the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.max_keyword_offset.append(i)
-
-                for keyword in self.min_keywords:
-                    if keyword in phrase_offset_string :    # before the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.min_keyword_offset.append(i)
-
-                for keyword in self.greater_keywords:
-                    if keyword in phrase_offset_string :    # after the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.greater_keyword_offset.append(i)
-
-                for keyword in self.less_keywords:
-                    if keyword in phrase_offset_string :    # after the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.less_keyword_offset.append(i)
-
-                for keyword in self.between_keywords:
-                    if keyword in phrase_offset_string :    # after the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.between_keyword_offset.append(i)
-
-                for keyword in self.junction_keywords:
-                    if keyword in phrase_offset_string :    # after the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.junction_keyword_offset.append(i)
-
-                for keyword in self.disjunction_keywords:
-                    if keyword in phrase_offset_string :    # after the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.disjunction_keyword_offset.append(i)
-
-                for keyword in self.negation_keywords:
-                    if keyword in phrase_offset_string :
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.negation_keyword_offset.append(i)
-
-                for keyword in self.like_keywords:
-                    if keyword in phrase_offset_string :    # after the column
-                        if (phrase_offset_string.find(keyword) + len(keyword) + 1 == len(phrase_offset_string) ) :
-                            self.like_keyword_offset.append(i)
-
+                # Match complete words at every position. The first occurrence
+                # of "or" inside "score" must not hide a later OR connector.
+                for keywords, offsets in keyword_groups:
+                    for keyword in keywords:
+                        parts = keyword.split()
+                        if parts and lower[i:i + len(parts)] == parts:
+                            offsets.append(i)
+                            break
 
         for table_of_from in self.tables_of_from:
             where_object = Where()
@@ -486,7 +395,7 @@ class WhereParser(Thread):
                     previous = column_offset[i - 1]
 
                 if i == (len(column_offset) - 1):
-                    _next = 999
+                    _next = float("inf")
                 else:
                     _next = column_offset[i + 1]
 
@@ -494,12 +403,7 @@ class WhereParser(Thread):
                 column = self.get_column_name_with_alias_table(columns_of_where[i], table_of_from)
                 operation_type = self.predict_operation_type(previous, current)
 
-                if len(self.columns_of_values_of_where) > i:
-                    value = self.columns_of_values_of_where[
-                        len(self.columns_of_values_of_where) - len(columns_of_where) + i]
-                else:
-                    value = 'OOV'  # Out Of Vocabulary: default value
-
+                value = self.columns_of_values_of_where[i] if i < len(self.columns_of_values_of_where) else None
                 operator = self.predict_operator(current, _next)
                 where_object.add_condition(junction, Condition(column, operation_type, operator, value))
             self.where_objects.append(where_object)
@@ -673,9 +577,93 @@ class Parser:
         nkfd_form = unicodedata.normalize('NFKD', str(string))
         return "".join([c for c in nkfd_form if not unicodedata.combining(c)])
 
-    def parse_sentence(self, sentence, stopwordsFilter=None):
-        sys.tracebacklimit = 0  # Remove traceback from Exception
+    @staticmethod
+    def _literal(token, like=False):
+        if token.startswith(("'", '"')):
+            quote = token[0]
+            if len(token) < 2 or not token.endswith(quote):
+                raise ParsingException("Unclosed quoted value.")
+            token = token[1:-1].replace(quote * 2, quote)
+        text = token.lower().replace("'", "''")
+        return "'%" + text + "%'" if like else "'" + text + "'"
 
+    def _extract_values(self, sentence, stopwords_filter):
+        # Read a literal only after a column and a complete operator. Removing
+        # it from the grammar keeps quoted schema names and keywords literal.
+        tokens = re.findall(r"""'(?:''|[^'])*'|"(?:""|[^"])*"|[^\s,:=!?]+|[:=]""",
+                            self.remove_accents(sentence.strip().rstrip('?!;., ')))
+        lower = [token.lower() for token in tokens]
+        operators = (self.equal_keywords + self.like_keywords + self.greater_keywords +
+                     self.less_keywords + self.negation_keywords + self.between_keywords + [':', '='])
+        patterns = sorted((op.split() for op in operators if op), key=len, reverse=True)
+        tables = set()
+        columns = set()
+        for table_name in self.database_dico:
+            table = self.database_object.get_table_by_name(table_name)
+            tables.update([table.name] + list(table.equivalences))
+            for column in table.get_columns():
+                columns.update([column.name] + list(column.equivalences))
+
+        schema = {name.lower(): name for name in sorted(tables | columns)}
+        delimiters = set(self.junction_keywords + self.disjunction_keywords +
+                         self.order_by_keywords + self.group_by_keywords)
+        ignored = set()
+        if stopwords_filter is not None:
+            # Filtering the original sentence would remove "between", "and",
+            # or even a complete quoted value before parsing it.
+            keywords = (operators + list(delimiters) + self.count_keywords + self.sum_keywords +
+                        self.average_keywords + self.max_keywords + self.min_keywords +
+                        self.asc_keywords + self.desc_keywords + self.distinct_keywords)
+            required = {word for keyword in keywords for word in keyword.split()}
+            ignored = set(stopwords_filter.get_stopword_list()) - required - set(schema)
+        grammar = []
+        values = []
+        in_table = False
+        has_column = False
+        i = 0
+        while i < len(tokens):
+            if has_column:
+                # A copula or negation may precede the actual comparison, as
+                # in "is not greater than" or "est entre".
+                comparisons = []
+                while i < len(tokens):
+                    match = next((p for p in patterns if lower[i:i + len(p)] == p), None)
+                    if match is None:
+                        break
+                    comparisons.append(' '.join(match))
+                    grammar.extend(match)
+                    i += len(match)
+                if comparisons:
+                    if i >= len(tokens) or lower[i] in delimiters:
+                        raise ParsingException("Missing comparison value.")
+                    if any(op in self.between_keywords for op in comparisons):
+                        if (i + 2 >= len(tokens) or lower[i + 1] not in self.junction_keywords or
+                                lower[i + 2] in delimiters):
+                            raise ParsingException("BETWEEN needs two values joined by AND.")
+                        values.append([self._literal(tokens[i]), self._literal(tokens[i + 2])])
+                        i += 3
+                    else:
+                        like = any(op in self.like_keywords for op in comparisons)
+                        values.append(self._literal(tokens[i], like))
+                        i += 1
+                    has_column = False
+                    continue
+
+            words = re.findall(r'\w+', tokens[i])
+            for word in words:
+                if word.lower() in ignored:
+                    continue
+                if word not in tables and word not in columns:
+                    word = schema.get(word.lower(), word.lower())
+                grammar.append(word)
+                if word in tables:
+                    in_table = True
+                elif in_table and word in columns:
+                    has_column = True
+            i += 1
+        return grammar, values
+
+    def parse_sentence(self, sentence, stopwordsFilter=None):
         number_of_table = 0
         number_of_select_column = 0
         number_of_where_column = 0
@@ -683,121 +671,12 @@ class Parser:
         columns_of_select = []
         columns_of_where = []
 
-        if stopwordsFilter is not None:
-            sentence = stopwordsFilter.filter(sentence)
-
-        input_for_finding_value = sentence.rstrip(string.punctuation.replace('"', '').replace("'", ""))
-        columns_of_values_of_where = []
-
-        filter_list = [",", "!"]
-
-        for filter_element in filter_list:
-            input_for_finding_value = input_for_finding_value.replace(filter_element, " ")
-
-        input_word_list = input_for_finding_value.split()
-
-        number_of_where_column_temp = 0
-        number_of_table_temp = 0
-        last_table_position_temp = 0
-        start_phrase = ''
-        med_phrase = ''
-
-        # TODO: merge this part of the algorithm (detection of values of where)
-        #  in the rest of the parsing algorithm (about line 725) '''
-
-        for i in range(0, len(input_word_list)):
-            for table_name in self.database_dico:
-                if (input_word_list[i] == table_name) or (
-                            input_word_list[i] in self.database_object.get_table_by_name(table_name).equivalences):
-                    if number_of_table_temp == 0:
-                        start_phrase = input_word_list[:i]
-                    number_of_table_temp += 1
-                    last_table_position_temp = i
-
-                columns = self.database_object.get_table_by_name(table_name).get_columns()
-                for column in columns:
-                    if (input_word_list[i] == column.name) or (input_word_list[i] in column.equivalences):
-                        if number_of_where_column_temp == 0:
-                            med_phrase = input_word_list[len(start_phrase):last_table_position_temp + 1]
-                        number_of_where_column_temp += 1
-                        break
-                    else:
-                        if (number_of_table_temp != 0) and (number_of_where_column_temp == 0) and (
-                                    i == (len(input_word_list) - 1)):
-                            med_phrase = input_word_list[len(start_phrase):]
-                else:
-                    continue
-                break
-
-        end_phrase = input_word_list[len(start_phrase) + len(med_phrase):]
-
-        irext = ' '.join(end_phrase)
-
-        ''' @todo set this part of the algorithm (detection of values of where) in the WhereParser thread '''
-
-        if irext:
-            irext = self.remove_accents(irext.lower())
-
-            filter_list = [",", "!"]
-
-            for filter_element in filter_list:
-                irext = irext.replace(filter_element, " ")
-
-            assignment_list = self.equal_keywords + self.like_keywords + self.greater_keywords + self.less_keywords + self.negation_keywords
-            # As these words can also be part of assigners
-
-            # custom operators added as they can be possibilities
-            assignment_list.append(':')
-            assignment_list.append('=')
-
-            # Algorithmic logic for best substitution for extraction of values with the help of assigners.
-            assignment_list = self.transformation_sort(assignment_list)
-
-            maverickjoy_general_assigner = "*res*@3#>>*"
-            maverickjoy_like_assigner = "*like*@3#>>*"
-
-            for idx, assigner in enumerate(assignment_list):
-                if assigner in self.like_keywords:
-                    assigner = str(" " + assigner + " ")
-                    irext = irext.replace(assigner, str(" " + maverickjoy_like_assigner + " "))
-                else:
-                    assigner = str(" " + assigner + " ")
-                    # Reason for adding " " these is according to the LOGIC implemented assigner operators help us extract the value,
-                    # hence they should be independent entities not part of some other big entity else logic will fail.
-                    # for eg -> "show data for city where cityName where I like to risk my life  is Pune" will end up extacting ,
-                    # 'k' and '1' both. I know its a lame sentence but something like this could be a problem.
-
-                    irext = irext.replace(assigner, str(" " + maverickjoy_general_assigner + " "))
-
-            # replace all spaces from values to <_> for proper value assignment in SQL
-            # eg. (where name is 'abc def') -> (where name is abc<_>def)
-            for i in re.findall("(['\"].*?['\"])", irext):
-                irext = irext.replace(i, i.replace(' ', '<_>').replace("'", '').replace('"', ''))
-
-            irext_list = irext.split()
-
-            for idx, x in enumerate(irext_list):
-                index = idx + 1
-                if x == maverickjoy_like_assigner:
-                    if index < len(irext_list) and irext_list[index] != maverickjoy_like_assigner and irext_list[index] !=\
-                            maverickjoy_general_assigner:
-                        # replace back <_> to spaces from the values assigned
-                        columns_of_values_of_where.append(str("'%" + str(irext_list[index]).replace('<_>', ' ') + "%'"))
-
-                if x == maverickjoy_general_assigner:
-                    if index < len(irext_list) and irext_list[index] != maverickjoy_like_assigner and irext_list[index] != \
-                            maverickjoy_general_assigner:
-                        # replace back <_> to spaces from the values assigned
-                        columns_of_values_of_where.append(str("'" + str(irext_list[index]).replace('<_>', ' ') + "'"))
-
-        ''' ----------------------------------------------------------------------------------------------------------- '''
+        words, columns_of_values_of_where = self._extract_values(sentence, stopwordsFilter)
 
         tables_of_from = []
         select_phrase = ''
         from_phrase = ''
         where_phrase = ''
-
-        words = re.findall(r"[\w]+", self.remove_accents(sentence))
 
         for i in range(0, len(words)):
             for table_name in self.database_dico:
@@ -951,6 +830,9 @@ class Parser:
         for i in range(0, len(queries)):
             query = queries[i]
             query.set_select(select_objects[i])
+            for _, condition in where_objects[i].get_conditions():
+                if condition.value is None:
+                    raise ParsingException("Missing comparison value for " + condition.column + ".")
             query.set_where(where_objects[i])
             query.set_group_by(group_by_objects[i])
             query.set_order_by(order_by_objects[i])
