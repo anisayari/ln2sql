@@ -131,6 +131,13 @@ a window like the one below will appear:
 
 ## JSON output
 
+Use `-j output.json` to replace the output with one UTF-8 JSON document.
+A single parsed query produces an object. Multiple queries produce an array
+in parser order. No queries produce an empty array. In Python, use
+`query.to_dict()` to access the same structure without file I/O.
+
+Run `python -m pytest` for the parser, thesaurus and JSON regression tests.
+
 With the following input:
 ```
 What is the average age of students whose name is Doe or age over 25?

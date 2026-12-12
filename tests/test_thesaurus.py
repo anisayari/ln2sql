@@ -1,11 +1,10 @@
-import os
 import re
 
 from ln2sql.ln2sql import Ln2sql
 
-DATABASE_PATH = './ln2sql/database/'
-LANG_PATH = './ln2sql/lang/'
-THESAURUS_PATH = './ln2sql/thesaurus/'
+DATABASE_PATH = 'database_store/'
+LANG_PATH = 'lang_store/'
+THESAURUS_PATH = 'thesaurus_store/'
 
 
 def _clean_output(s):
@@ -17,13 +16,17 @@ def _clean_output(s):
     return s
 
 
-def englishThesaurusUsing():
-    englishThesaurusUsing = [
+def test_all_meanings_and_declared_encoding(tmpdir):
+    from ln2sql.thesaurus import Thesaurus
 
-    ]
+    path = tmpdir.join("words.dat")
+    path.write_binary("ISO8859-1\ncafé|2\n(n)|bar\n(n)|boisson|thé\n".encode("latin1"))
+    thesaurus = Thesaurus()
+    thesaurus.load(str(path))
+    assert thesaurus.get_synonyms_of_a_word("cafe") == ["bar", "boisson", "the"]
 
 
-def frenchThesaurusUsing():
+def test_french_thesaurus():
     frenchThesaurusUsing = [
         {
             'input': "Compte le nombre d'étudiant",
@@ -89,8 +92,11 @@ def frenchThesaurusUsing():
             'output': "SELECT COUNT(eleve.nom) FROM eleve WHERE eleve.nom = 'belle' AND eleve.age = '25';"
         }
     ]
+    first = frenchThesaurusUsing[0]
+    parser = Ln2sql(first['database'], first['language'], thesaurus_path=first['thesaurus'])
     for test in frenchThesaurusUsing:
-        assert _clean_output(Ln2sql(test['database'], test['language'], thesaurus_path=test['thesaurus']).get_query(test['input'])) == test['output']
+        assert _clean_output(parser.get_query(test['input'])) == test['output']
+
 
 def notImplementedYet():
     notImplementedYet = [

@@ -1,7 +1,6 @@
 clean:
-	rm -rf *.json *.pyc
+	rm -f *.pyc
 test:
-	pytest
-	rm -rf *.json *.pyc
+	python -m pytest
 lint:
 	pep8 .

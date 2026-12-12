@@ -1,5 +1,4 @@
 #!/usr/bin/python3
-import argparse
 import os
 
 from .database import Database
@@ -7,7 +6,8 @@ from .langConfig import LangConfig
 from .parser import Parser
 from .stopwordFilter import StopwordFilter
 from .thesaurus import Thesaurus
-from .constants import Color, without_color
+from .constants import without_color
+from .query import write_queries
 
 class Ln2sql:
     def __init__(
@@ -47,9 +47,7 @@ class Ln2sql:
         queries = self.parser.parse_sentence(input_sentence, self.stopwordsFilter)
 
         if self.json_output_path:
-            self.remove_json(self.json_output_path)
-            for query in queries:
-                query.print_json(self.json_output_path)
+            write_queries(queries, self.json_output_path)
 
         full_query = ''
 

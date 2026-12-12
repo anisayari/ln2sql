@@ -19,8 +19,7 @@ class Thesaurus:
             self.dictionary[word] = synonyms
 
     def get_synonyms_of_a_word(self, word):
-        if word in list(self.dictionary.keys()):
-            return self.dictionary[word]
+        return self.dictionary.get(word, [])
 
     def remove_accents(self, string):
         nkfd_form = unicodedata.normalize('NFKD', str(string))
@@ -33,15 +32,22 @@ class Thesaurus:
         return filename
 
     def load(self, path):
-        with open(self._generate_path(path)) as f:
-            content = f.readlines()
-            # we jump content[0] because it is the encoding-type line : useless to parse
-            for line_id in range(1, len(content)):
-                if '(' not in content[line_id]:
-                    line = content[line_id].split("|")
-                    word = self.remove_accents(line[0])
-                    synonyms = self.remove_accents(content[line_id + 1]).split("|")
-                    synonyms.pop(0)
+        # MyThes dictionaries declare their encoding and number of meanings.
+        # Parentheses are optional and cannot be used to distinguish headers.
+        with open(self._generate_path(path), "rb") as stream:
+            encoding = stream.readline().decode("ascii").strip()
+            for raw in stream:
+                header = raw.decode(encoding).strip()
+                if not header:
+                    continue
+                word, count = header.rsplit("|", 1)
+                word = self.remove_accents(word)
+                for _ in range(int(count)):
+                    meaning = stream.readline()
+                    if not meaning:
+                        raise ValueError("Missing synonym row for " + word)
+                    fields = meaning.decode(encoding).strip().split("|")[1:]
+                    synonyms = [self.remove_accents(field.strip()) for field in fields if field.strip()]
                     self.add_synonyms_to_a_word(word, synonyms)
 
     def print_me(self):

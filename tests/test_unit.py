@@ -20,7 +20,7 @@ def _clean_output(s):
     return s
 
 
-def selectAllQueries():
+def test_selectAllQueries():
     selectAll = [
         {
             'input': 'List me the info of city table',
@@ -32,7 +32,7 @@ def selectAllQueries():
     for test in selectAll:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def countQueries():
+def test_countQueries():
     count = [
         {
             'input': 'What is the number of the city in this database?',
@@ -53,10 +53,10 @@ def countQueries():
             'output': "SELECT COUNT(eleve.nom) FROM eleve WHERE eleve.nom = 'belle';"
         }
     ]
-    for test in countQueries:
+    for test in count:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def countWithConditionQueries():
+def test_countWithConditionQueries():
     countWithCondition = [
         {
             'input': 'Count how many city there are where the name is Matthew ?',
@@ -80,7 +80,7 @@ def countWithConditionQueries():
     for test in countWithCondition:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def oneColumnSelectQueries():
+def test_oneColumnSelectQueries():
     oneColumnSelect = [
         {
             'input': 'Tell me all id from city',
@@ -98,7 +98,7 @@ def oneColumnSelectQueries():
     for test in oneColumnSelect:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def multiColumnsSelectQueries():
+def test_multiColumnsSelectQueries():
     multiColumnsSelect = [
         {
             'input': 'List all name and score of all emp',
@@ -110,7 +110,7 @@ def multiColumnsSelectQueries():
     for test in multiColumnsSelect:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def oneConditionQueries():
+def test_oneConditionQueries():
     oneCondition = [
         {
             'input': 'What is the emp with the name is rupinder ?',
@@ -134,7 +134,7 @@ def oneConditionQueries():
     for test in oneCondition:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def multiConditionQueries():
+def test_multiConditionQueries():
     multiCondition = [
         {
             'input': "Show data for city where cityName is not Pune and id like 1",
@@ -152,7 +152,7 @@ def multiConditionQueries():
     for test in multiCondition:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def joinQueries():
+def test_joinQueries():
     join = [
         {
             'input': 'What is the cityName and the score of the emp whose name is matthew',
@@ -170,7 +170,7 @@ def joinQueries():
     for test in join:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def distinctQueries():
+def test_distinctQueries():
     distinct = [
         {
             'input': "Quels sont distinctivement les age des eleve ?",
@@ -212,7 +212,7 @@ def distinctQueries():
     for test in distinct:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def orderByQueries():
+def test_orderByQueries():
     orderBy = [
         {
             'input': "count how many city there are ordered by name",
@@ -236,7 +236,7 @@ def orderByQueries():
     for test in orderBy:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def groupByQueries():
+def test_groupByQueries():
     groupBy = [
         {
             'input': "Quel est l'adresse et le numéro de téléphone du client dont le nom est Marc et dont l'age est supérieur à 14 groupé par adresse ?",
@@ -248,7 +248,7 @@ def groupByQueries():
     for test in groupBy:
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
-def aggregateQueries():
+def test_aggregateQueries():
     aggregate = [
         {
             'input': "Quel est la moyenne d'age des eleve ?",
@@ -261,7 +261,7 @@ def aggregateQueries():
         assert _clean_output(Ln2sql(test['database'], test['language']).get_query(test['input'])) == test['output']
 
 
-def noTableFoundExceptionQueries():
+def test_noTableFoundExceptionQueries():
     noTable = [
         {
             'input': 'Quel est le nom des reservation ?',  # No table name found in sentence!
@@ -274,7 +274,7 @@ def noTableFoundExceptionQueries():
             Ln2sql(test['database'], test['language']).get_query(test['input'])
 
 
-def noKeywordFoundExceptionQueries():
+def test_noKeywordFoundExceptionQueries():
     noKeyword = [
         {
             'input': 'Affiche moi.',  # No keyword found in sentence!
@@ -292,7 +292,7 @@ def noKeywordFoundExceptionQueries():
             Ln2sql(test['database'], test['language']).get_query(test['input'])
 
 
-def noLinkForJoinFoundExceptionQueries():	
+def test_noLinkForJoinFoundExceptionQueries():
     noLink = [
         {
             'input': "Quel est le professeur qui enseigne la matière SVT ?",

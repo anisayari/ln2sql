@@ -1,7 +1,30 @@
+import json
+
 from .constants import Color
 
 
-class Select():
+def _columns(items):
+    if len(items) == 1:
+        return items[0]
+    return {"columns": items} if items else {}
+
+
+def write_queries(queries, filename):
+    """Write one complete JSON document, even for multiple parsed queries."""
+    results = [query.to_dict() for query in queries]
+    payload = results[0] if len(results) == 1 else results
+    content = json.dumps(payload, ensure_ascii=False, indent=2)
+    with open(filename, "w", encoding="utf-8") as output:
+        output.write(content + "\n")
+
+
+class _JsonClause:
+    def print_json(self, output):
+        json.dump(self.to_dict(), output, ensure_ascii=False)
+
+
+
+class Select(_JsonClause):
     def __init__(self):
         self.columns = []
 
@@ -13,10 +36,7 @@ class Select():
         return self.columns
 
     def get_just_column_name(self, column):
-        if column != str(None):
-            return column.rsplit('.', 1)[1]
-        else:
-            return column
+        return column.rsplit('.', 1)[-1]
 
     def print_column(self, selection):
         column = selection[0]
@@ -59,35 +79,15 @@ class Select():
 
         return Color.BOLD + 'SELECT ' + Color.END + select_string
 
-    def print_json(self, output):
-        if len(self.columns) >= 1:
-            if len(self.columns) == 1:
-                output.write('\t"select": {\n')
-                output.write('\t\t"column": "' + self.get_just_column_name(str(self.columns[0][0])) + '",\n')
-                output.write('\t\t"type": "' + str(self.columns[0][1]) + '"\n')
-                output.write('\t},\n')
-            else:
-                output.write('\t"select": {\n')
-                output.write('\t\t"columns": [\n')
-                for i in range(0, len(self.columns)):
-                    if i == (len(self.columns) - 1):
-                        output.write(
-                            '\t\t\t{ "column": "' + self.get_just_column_name(str(self.columns[i][0])) + '",\n')
-                        output.write('\t\t\t  "type": "' + str(self.columns[i][1]) + '"\n')
-                        output.write('\t\t\t}\n')
-                    else:
-                        output.write(
-                            '\t\t\t{ "column": "' + self.get_just_column_name(str(self.columns[i][0])) + '",\n')
-                        output.write('\t\t\t  "type": "' + str(self.columns[i][1]) + '"\n')
-                        output.write('\t\t\t},\n')
-                output.write('\t\t]\n')
-                output.write('\t},\n')
-        else:
-            output.write('\t"select": {\n')
-            output.write('\t},\n')
+    def to_dict(self):
+        return _columns([
+            {"column": "*" if name is None else self.get_just_column_name(str(name)),
+             "type": " ".join(kind) if isinstance(kind, (list, tuple)) else kind}
+            for name, kind in self.columns
+        ])
 
 
-class From():
+class From(_JsonClause):
     table = ''
 
     def __init__(self, table=None):
@@ -105,17 +105,11 @@ class From():
     def __str__(self):
         return '\n' + Color.BOLD + 'FROM ' + Color.END + str(self.table)
 
-    def print_json(self, output):
-        if self.table != '':
-            output.write('\t"from": {\n')
-            output.write('\t\t"table": "' + str(self.table) + '"\n')
-            output.write('\t},\n')
-        else:
-            output.write('\t"from": {\n')
-            output.write('\t},\n')
+    def to_dict(self):
+        return {"table": str(self.table)} if self.table else {}
 
 
-class Join():
+class Join(_JsonClause):
     tables = []
     links = []
 
@@ -158,28 +152,14 @@ class Join():
         else:
             return ''
 
-    def print_json(self, output):
-        if len(self.tables) >= 1:
-            if len(self.tables) == 1:
-                output.write('\t"join": {\n')
-                output.write('\t\t"table": "' + str(self.tables[0]) + '"\n')
-                output.write('\t},\n')
-            else:
-                output.write('\t"join": {\n')
-                output.write('\t\t"tables": [')
-                for i in range(0, len(self.tables)):
-                    if i == (len(self.tables) - 1):
-                        output.write('"' + str(self.tables[i]) + '"')
-                    else:
-                        output.write('"' + str(self.tables[i]) + '", ')
-                output.write(']\n')
-                output.write('\t},\n')
-        else:
-            output.write('\t"join": {\n')
-            output.write('\t},\n')
+    def to_dict(self):
+        tables = [str(table) for table in self.tables]
+        if len(tables) == 1:
+            return {"table": tables[0]}
+        return {"tables": tables} if tables else {}
 
 
-class Condition():
+class Condition(_JsonClause):
     column = ''
     column_type = ''
     operator = ''
@@ -207,10 +187,7 @@ class Condition():
         return [self.column, self.column_type, self.operator, self.value]
 
     def get_just_column_name(self, column):
-        if column != str(None):
-            return column.rsplit('.', 1)[1]
-        else:
-            return column
+        return column.rsplit('.', 1)[-1]
 
     def get_column_with_type_operation(self, column, column_type):
         if column_type is None:
@@ -228,22 +205,20 @@ class Condition():
         return str(self.get_column_with_type_operation(self.column, self.column_type)) + ' ' + str(
             self.get_pretty_operator(self.operator)) + ' ' + str(self.value)
 
-    def print_json(self, output):
+    def to_dict(self):
+        condition = {
+            "column": self.get_just_column_name(str(self.column)),
+            "operator": str(self.operator),
+            "value": self.value,
+        }
+        if self.column_type:
+            condition["type"] = self.column_type
+        return condition
 
-        output.write(
-            '\t\t\t{ "column": "' + self.get_just_column_name(str(self.column)) + '",\n\t\t\t  "type": "' + str(
-                self.column_type) + '",\n\t\t\t  "operator": "' + str(self.operator) + '",\n\t\t\t  "value": "' + str(
-                self.value) + '"\n\t\t\t}')
 
-
-class Where():
-    conditions = []
-
+class Where(_JsonClause):
     def __init__(self, clause=None):
-        if clause is not None:
-            self.conditions.append([None, clause])
-        else:
-            self.conditions = []
+        self.conditions = [] if clause is None else [[None, clause]]
 
     def add_condition(self, junction, clause):
         self.conditions.append([junction, clause])
@@ -266,34 +241,17 @@ class Where():
         else:
             return string
 
-    def print_json(self, output):
-        if len(self.conditions) >= 1:
-            if len(self.conditions) == 1:
-                output.write('\t"where": {\n')
-                output.write('\t\t"condition": [\n')
-                self.conditions[0][1].print_json(output)
-
-                output.write('\n')
-                output.write('\t\t]\n')
-                output.write('\t},\n')
-            else:
-                output.write('\t"where": {\n')
-                output.write('\t\t"conditions": [\n')
-                for i in range(0, len(self.conditions)):
-                    if i != 0:
-                        output.write('\t\t\t{\n\t\t\t  "operator": "' + str(self.conditions[i][0]) + '"\n\t\t\t},\n')
-                    self.conditions[i][1].print_json(output)
-                    if i != (len(self.conditions) - 1):
-                        output.write(',')
-                    output.write('\n')
-                output.write('\t\t]\n')
-                output.write('\t},\n')
-        else:
-            output.write('\t"where": {\n')
-            output.write('\t},\n')
+    def to_dict(self):
+        conditions = []
+        for junction, clause in self.conditions:
+            if conditions:
+                conditions.append({"operator": str(junction)})
+            conditions.append(clause.to_dict())
+        key = "condition" if len(conditions) == 1 else "conditions"
+        return {key: conditions} if conditions else {}
 
 
-class GroupBy():
+class GroupBy(_JsonClause):
     column = None
 
     def __init__(self, column=None):
@@ -309,10 +267,7 @@ class GroupBy():
         return self.column
 
     def get_just_column_name(self, column):
-        if column != str(None):
-            return column.rsplit('.', 1)[1]
-        else:
-            return column
+        return column.rsplit('.', 1)[-1]
 
     def __str__(self):
         if self.column is not None:
@@ -320,17 +275,13 @@ class GroupBy():
         else:
             return ''
 
-    def print_json(self, output):
-        if self.column is not None:
-            output.write('\t"group_by": {\n')
-            output.write('\t\t"column": "' + self.get_just_column_name(str(self.column)) + '"\n')
-            output.write('\t},\n')
-        else:
-            output.write('\t"group_by": {\n')
-            output.write('\t},\n')
+    def to_dict(self):
+        if self.column is None:
+            return {}
+        return {"column": self.get_just_column_name(str(self.column))}
 
 
-class OrderBy():
+class OrderBy(_JsonClause):
     columns = []
 
     def __init__(self):
@@ -355,30 +306,11 @@ class OrderBy():
         else:
             return ''
 
-    def print_json(self, output):
-        if len(self.columns) >= 1:
-            if len(self.columns) == 1:
-                output.write('\t"select": {\n')
-                output.write('\t\t"column": "' + str(self.columns[0][0]) + '",\n')
-                output.write('\t\t"order": "' + str(self.columns[0][1]) + '"\n')
-                output.write('\t},\n')
-            else:
-                output.write('\t"select": {\n')
-                output.write('\t\t"columns": [\n')
-                for i in range(0, len(self.columns)):
-                    if i == (len(self.columns) - 1):
-                        output.write('\t\t\t{ "column": "' + str(self.columns[i][0]) + '",\n')
-                        output.write('\t\t\t  "order": "' + str(self.columns[i][1]) + '"\n')
-                        output.write('\t\t\t}\n')
-                    else:
-                        output.write('\t\t\t{ "column": "' + str(self.columns[i][0]) + '",\n')
-                        output.write('\t\t\t  "order": "' + str(self.columns[i][1]) + '"\n')
-                        output.write('\t\t\t},\n')
-                output.write('\t\t]\n')
-                output.write('\t},\n')
-        else:
-            output.write('\t"select": {\n')
-            output.write('\t},\n')
+    def to_dict(self):
+        return _columns([
+            {"column": str(name), "order": str(order)}
+            for name, order in self.columns
+        ])
 
 
 class Query():
@@ -455,14 +387,17 @@ class Query():
         return '\n' + str(self.select) + str(self._from) + str(self.join) + str(self.where) + str(self.group_by) + str(
             self.order_by) + ';\n'
 
+    def to_dict(self):
+        clauses = {
+            "select": self.select,
+            "from": self._from,
+            "join": self.join,
+            "where": self.where,
+            "group_by": self.group_by,
+            "order_by": self.order_by,
+        }
+        return {name: clause.to_dict() if clause is not None else {}
+                for name, clause in clauses.items()}
+
     def print_json(self, filename="output.json"):
-        output = open(filename, 'a')
-        output.write('{\n')
-        self.select.print_json(output)
-        self._from.print_json(output)
-        self.join.print_json(output)
-        self.where.print_json(output)
-        self.group_by.print_json(output)
-        self.order_by.print_json(output)
-        output.write('}\n')
-        output.close()
+        write_queries([self], filename)

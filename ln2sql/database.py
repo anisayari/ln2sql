@@ -108,16 +108,16 @@ class Database:
         table = Table()
         for line in lines:
             if 'TABLE' in line:
-                table_name = re.search("`(\w+)`", line)
+                table_name = re.search(r"`(\w+)`", line)
                 table.name = table_name.group(1)
                 if self.thesaurus_object is not None:
                     table.equivalences = self.thesaurus_object.get_synonyms_of_a_word(table.name)
             elif 'PRIMARY KEY' in line:
-                primary_key_columns = re.findall("`(\w+)`", line)
+                primary_key_columns = re.findall(r"`(\w+)`", line)
                 for primary_key_column in primary_key_columns:
                     table.add_primary_key(primary_key_column)
             else:
-                column_name = re.search("`(\w+)`", line)
+                column_name = re.search(r"`(\w+)`", line)
                 if column_name is not None:
                     column_type = self.predict_type(line)
                     if self.thesaurus_object is not None:
@@ -131,15 +131,15 @@ class Database:
         lines = alter_string.replace('\n', ' ').split(';')
         for line in lines:
             if 'PRIMARY KEY' in line:
-                table_name = re.search("TABLE `(\w+)`", line).group(1)
+                table_name = re.search(r"TABLE `(\w+)`", line).group(1)
                 table = self.get_table_by_name(table_name)
-                primary_key_columns = re.findall("PRIMARY KEY \(`(\w+)`\)", line)
+                primary_key_columns = re.findall(r"PRIMARY KEY \(`(\w+)`\)", line)
                 for primary_key_column in primary_key_columns:
                     table.add_primary_key(primary_key_column)
             elif 'FOREIGN KEY' in line:
-                table_name = re.search("TABLE `(\w+)`", line).group(1)
+                table_name = re.search(r"TABLE `(\w+)`", line).group(1)
                 table = self.get_table_by_name(table_name)
-                foreign_keys_list = re.findall("FOREIGN KEY \(`(\w+)`\) REFERENCES `(\w+)` \(`(\w+)`\)", line)
+                foreign_keys_list = re.findall(r"FOREIGN KEY \(`(\w+)`\) REFERENCES `(\w+)` \(`(\w+)`\)", line)
                 for column, foreign_table, foreign_column in foreign_keys_list:
                     table.add_foreign_key(column, foreign_table, foreign_column)
 
