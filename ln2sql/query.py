@@ -55,46 +55,30 @@ class Select(_JsonClause):
     def get_just_column_name(self, column):
         return column.rsplit('.', 1)[-1]
 
-    def print_column(self, selection):
-        column = selection[0]
-        column_type = selection[1]
+    @staticmethod
+    def aggregate(kind):
+        return next((op for op in ('COUNT', 'AVG', 'SUM', 'MAX', 'MIN') if op in (kind or [])), None)
 
-        if column is None:
-            if column_type is not None:
-                if 'COUNT' in column_type:
-                    return Color.BOLD + 'COUNT(' + Color.END + '*' + Color.BOLD + ')' + Color.END
-                else:
-                    return '*'
-            else:
-                return '*'
-        else:
-            if 'DISTINCT' in column_type:
-                if 'COUNT' in column_type:
-                    return Color.BOLD + 'COUNT(DISTINCT ' + Color.END + str(column) + Color.BOLD + ')' + Color.END
-                else:
-                    return Color.BOLD + 'DISTINCT ' + Color.END + str(column)
-            if 'COUNT' in column_type:
-                return Color.BOLD + 'COUNT(' + Color.END + str(column) + Color.BOLD + ')' + Color.END
-            elif 'AVG' in column_type:
-                return Color.BOLD + 'AVG(' + Color.END + str(column) + Color.BOLD + ')' + Color.END
-            elif 'SUM' in column_type:
-                return Color.BOLD + 'SUM(' + Color.END + str(column) + Color.BOLD + ')' + Color.END
-            elif 'MAX' in column_type:
-                return Color.BOLD + 'MAX(' + Color.END + str(column) + Color.BOLD + ')' + Color.END
-            elif 'MIN' in column_type:
-                return Color.BOLD + 'MIN(' + Color.END + str(column) + Color.BOLD + ')' + Color.END
-            else:
-                return str(column)
+    def has_aggregate(self):
+        return any(self.aggregate(kind) for _, kind in self.columns)
+
+    def print_column(self, selection):
+        column, kind = selection
+        expression = '*' if column is None else str(column)
+        aggregate = self.aggregate(kind)
+        if aggregate:
+            distinct = 'DISTINCT ' if column is not None and 'DISTINCT' in kind else ''
+            return (Color.BOLD + aggregate + '(' + distinct + Color.END + expression +
+                    Color.BOLD + ')' + Color.END)
+        return expression
 
     def __str__(self):
-        select_string = ''
-        for i in range(0, len(self.columns)):
-            if i == (len(self.columns) - 1):
-                select_string = select_string + str(self.print_column(self.columns[i]))
-            else:
-                select_string = select_string + str(self.print_column(self.columns[i])) + ', '
-
-        return Color.BOLD + 'SELECT ' + Color.END + select_string
+        # DISTINCT on ordinary columns applies once to the complete result
+        # row. Inside an aggregate it applies only to that argument.
+        distinct = any('DISTINCT' in (kind or []) and not self.aggregate(kind)
+                       for _, kind in self.columns)
+        prefix = 'SELECT DISTINCT ' if distinct else 'SELECT '
+        return Color.BOLD + prefix + Color.END + ', '.join(map(self.print_column, self.columns))
 
     def to_dict(self):
         return _columns([
@@ -182,11 +166,12 @@ class Condition(_JsonClause):
     operator = ''
     value = ''
 
-    def __init__(self, column, column_type, operator, value):
+    def __init__(self, column, column_type, operator, value, distinct=False):
         self.column = column
         self.column_type = column_type
         self.operator = operator
         self.value = value
+        self.distinct = distinct
 
     def get_column(self):
         return self.column
@@ -210,7 +195,8 @@ class Condition(_JsonClause):
         if column_type is None:
             return self.column
         else:
-            return Color.BOLD + str(column_type) + '(' + Color.END + self.column + Color.BOLD + ')' + Color.END
+            distinct = 'DISTINCT ' if self.distinct else ''
+            return Color.BOLD + str(column_type) + '(' + distinct + Color.END + self.column + Color.BOLD + ')' + Color.END
 
     def get_pretty_operator(self, operator):
         return Color.BOLD + operator + Color.END
@@ -232,11 +218,13 @@ class Condition(_JsonClause):
             "value": self.value,
         }
         if self.column_type:
-            condition["type"] = self.column_type
+            condition["type"] = str(self.column_type) + " DISTINCT" if self.distinct else self.column_type
         return condition
 
 
 class Where(_JsonClause):
+    keyword = 'WHERE'
+
     def __init__(self, clause=None):
         self.conditions = [] if clause is None else [[None, clause]]
 
@@ -252,7 +240,7 @@ class Where(_JsonClause):
         if len(self.conditions) >= 1:
             for i in range(0, len(self.conditions)):
                 if i == 0:
-                    string += '\n' + Color.BOLD + 'WHERE' + Color.END + ' ' + str(self.conditions[i][1])
+                    string += '\n' + Color.BOLD + self.keyword + Color.END + ' ' + str(self.conditions[i][1])
                 else:
                     string += '\n' + Color.BOLD + str(self.conditions[i][0]) + Color.END + ' ' + str(
                         self.conditions[i][1])
@@ -271,34 +259,39 @@ class Where(_JsonClause):
         return {key: conditions} if conditions else {}
 
 
-class GroupBy(_JsonClause):
-    column = None
+class Having(Where):
+    keyword = 'HAVING'
 
+
+class GroupBy(_JsonClause):
     def __init__(self, column=None):
-        if column is not None:
-            self.column = column
-        else:
-            self.column = None
+        self.set_column(column)
 
     def set_column(self, column):
-        self.column = column
+        self.columns = [] if column is None else [column]
 
     def get_column(self):
-        return self.column
+        return self.columns[-1] if self.columns else None
+
+    column = property(get_column, set_column)
+
+    def add_column(self, column):
+        if column not in self.columns:
+            self.columns.append(column)
+
+    def get_columns(self):
+        return self.columns
 
     def get_just_column_name(self, column):
         return column.rsplit('.', 1)[-1]
 
     def __str__(self):
-        if self.column is not None:
-            return '\n' + Color.BOLD + 'GROUP BY ' + Color.END + str(self.column)
-        else:
+        if not self.columns:
             return ''
+        return '\n' + Color.BOLD + 'GROUP BY ' + Color.END + ', '.join(map(str, self.columns))
 
     def to_dict(self):
-        if self.column is None:
-            return {}
-        return {"column": self.get_just_column_name(str(self.column))}
+        return _columns([{"column": self.get_just_column_name(str(column))} for column in self.columns])
 
 
 class OrderBy(_JsonClause):
@@ -341,7 +334,8 @@ class Query():
     group_by = None
     order_by = None
 
-    def __init__(self, select=None, _from=None, join=None, where=None, group_by=None, order_by=None):
+    def __init__(self, select=None, _from=None, join=None, where=None, group_by=None, order_by=None, having=None):
+        self.having = having
         if select is not None:
             self.select = select
         else:
@@ -403,9 +397,15 @@ class Query():
     def get_order_by(self):
         return self.order_by
 
+    def set_having(self, having):
+        self.having = having
+
+    def get_having(self):
+        return self.having
+
     def __str__(self):
-        return '\n' + str(self.select) + str(self._from) + str(self.join) + str(self.where) + str(self.group_by) + str(
-            self.order_by) + ';\n'
+        clauses = (self.select, self._from, self.join, self.where, self.group_by, self.having, self.order_by)
+        return '\n' + ''.join(str(clause) for clause in clauses if clause is not None) + ';\n'
 
     def to_dict(self):
         clauses = {
@@ -416,6 +416,8 @@ class Query():
             "group_by": self.group_by,
             "order_by": self.order_by,
         }
+        if self.having is not None:
+            clauses["having"] = self.having
         return {name: clause.to_dict() if clause is not None else {}
                 for name, clause in clauses.items()}
 

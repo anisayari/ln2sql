@@ -26,7 +26,7 @@ If you want a version using TreeTagger, a <a rel="wrapper" href="https://perso.l
 
 * [In theory, all languages can be supported.](https://github.com/FerreroJeremy/ln2sql#supported-languages)
 
-* A grammar still parse the input sentence to generate the corresponding query structure, but now this structure is stocked in a Python class able to print [a query structure JSON file](https://github.com/FerreroJeremy/ln2sql/blob/master/README.md#json-output). Thus, the hash map for the query generation was abandoned. In addition, a multi-threading implementation was adopted.
+* A grammar still parse the input sentence to generate the corresponding query structure, but now this structure is stocked in a Python class able to print [a query structure JSON file](https://github.com/FerreroJeremy/ln2sql/blob/master/README.md#json-output). Thus, the hash map for the query generation was abandoned. The clause parsers run in the calling thread, so parsing errors are reported before the JSON file is written.
 
 ## SQL statements supported
 
@@ -57,7 +57,8 @@ If you want a version using TreeTagger, a <a rel="wrapper" href="https://perso.l
 		- [X] less-than operator
 		- [X] like operator
 		- [X] between operator with two explicit bounds
-	- [X] aggregate functions
+- [X] HAVING
+		- [X] count in condition
 		- [X] sum in condition
 		- [X] avg in condition
 		- [X] min in condition
@@ -139,11 +140,40 @@ python3 -m ln2sql -d database_store/city.sql -l lang_store/english.csv -i "Show 
 python3 -m ln2sql -d database_store/hotel.sql -l lang_store/french.csv -i "Montre le client dont age est entre 18 et 35 et nom est Martin"
 ```
 
-A range includes both bounds. Use a decimal point and quote multiword values
+A range includes both bounds. An unquoted decimal can use a point or comma
+without spaces. Do not group thousands. Symbolic comparisons such as
+`score>=5.5` and `score != 9` are accepted. Quote multiword values
 or values containing keywords such as `"City is Order"`. Double an apostrophe
 inside a single-quoted value. The configured stopword list preserves comparison
 keywords. Review the generated SQL before using it. The parser normalizes case
 and accents and cannot resolve every natural-language ambiguity.
+
+## Aggregates and sorting
+
+An aggregate can be repeated on the same column. Specify a direction after
+each ordering key. A key with no direction sorts in ascending order.
+
+```sh
+python3 -m ln2sql -d database_store/city.sql -l lang_store/english.csv -i "Show minimum score and maximum score and average score of emp"
+python3 -m ln2sql -d database_store/city.sql -l lang_store/english.csv -i "Show cityId and count distinct name of emp where score >= 5 grouped by cityId having count distinct name > 1 ordered by cityId descending"
+```
+
+The second query counts distinct names per city among rows with a score of
+at least five, then keeps only cities with more than one such name.
+
+```sql
+SELECT emp.cityId, COUNT(DISTINCT emp.name)
+FROM emp
+WHERE emp.score >= '5'
+GROUP BY emp.cityId
+HAVING COUNT(DISTINCT emp.name) > 1
+ORDER BY emp.cityId DESC;
+```
+
+Aggregate conditions need an aggregate selection or a grouping key.
+Use `AND` to combine row filters with aggregate filters. Queries that mix
+these two kinds of filters with `OR` are rejected because moving just one
+side to `HAVING` could change which rows contribute to each group.
 
 ## JSON output
 
@@ -155,7 +185,14 @@ in parser order. No queries produce an empty array. In Python, use
 For `BETWEEN` and `NOT BETWEEN`, the condition's `value` is a two-element
 array of SQL literals. Other operators retain a single value. An incomplete
 comparison or a failed write leaves the previous JSON export intact. When
-writers share a path, the last successful replacement wins.
+writers share a path, the last successful replacement wins. The JSON path
+must differ from all input paths.
+
+Single grouping keys keep the existing `group_by.column` field. More keys
+produce an ordered `group_by.columns` array of objects. If a query has an
+aggregate filter, `having` follows the same condition structure as `where`.
+Numeric aggregate bounds are stored as unquoted SQL literals in strings,
+for example `"value": "5.5"`.
 
 Run `python -m pytest` for the parser, in-memory SQLite, thesaurus and JSON regression tests.
 

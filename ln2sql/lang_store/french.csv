@@ -5,8 +5,8 @@ MIN: minimum, minimal, plus petit
 COUNT: combien, nombre, compte
 JUNCTION: et
 DISJUNCTION: ou
-GREATER: plus grand, supérieur, supérieur à
-LESS: plus petit, inférieur
+GREATER: plus grand, plus grand que, supérieur, supérieur à
+LESS: plus petit, plus petit que, inférieur, inférieur à
 BETWEEN: entre
 ORDER: ordre, ordonné
 ASC: ascendant, ascendante, croissant

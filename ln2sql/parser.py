@@ -4,7 +4,12 @@ import functools
 from threading import Thread
 
 from .parsingException import ParsingException
-from .query import *
+from .query import Condition, From, GroupBy, Having, Join, OrderBy, Query, Select, Where
+
+
+FILTER_WORDS = {'where', 'having', 'dont'}
+# The right-hand side is the corresponding negated operator.
+COMPARISONS = {'>': '<=', '<': '>=', '>=': '<', '<=': '>', '!=': '=', '<>': '=', '=': '!='}
 
 
 class SelectParser(Thread):
@@ -39,73 +44,56 @@ class SelectParser(Thread):
         else:
             return str(one_table_of_column) + '.' + str(column)
 
-    def uniquify(self, list):
-        already = []
-        for element in list:
-            if element not in already:
-                already.append(element)
-        return already
+    def _operations(self, phrase):
+        # Match complete phrases such as "how many" and "plus grand".
+        # A substring match would also interpret "account" as COUNT.
+        words = [word.lower() for word in phrase]
+        operations = []
+        groups = [('COUNT', self.count_keywords), ('AVG', self.average_keywords),
+                  ('MAX', self.max_keywords), ('MIN', self.min_keywords),
+                  ('SUM', self.sum_keywords), ('DISTINCT', self.distinct_keywords)]
+        for index in range(len(words)):
+            for operation, keywords in groups:
+                if operation in operations:
+                    continue
+                for keyword in keywords:
+                    parts = keyword.split()
+                    if parts and words[index:index + len(parts)] == parts:
+                        operations.append(operation)
+                        break
+        return operations
 
     def run(self):
-        for table_of_from in self.tables_of_from:  # for each query
-            self.select_object = Select()
-            is_count = False
-            self.columns_of_select = self.uniquify(self.columns_of_select)
-            number_of_select_column = len(self.columns_of_select)
+        # Deduplicate the schema lookup, never the positions in the sentence.
+        # The same column may have several distinct aggregates.
+        aliases = {}
+        for name in dict.fromkeys(self.columns_of_select):
+            aliases[name] = name
+            for alias in self.database_object.get_column_with_this_name(name).equivalences:
+                aliases.setdefault(alias, name)
 
-            if number_of_select_column == 0:
-                select_type = []
-                for count_keyword in self.count_keywords:
-                    # if count_keyword in (word.lower() for word in self.phrase):
-                    # so that it matches multiple words too in keyword synonymn in .lang rather than just single word for COUNT
-                    # (e.g. QUERY-> "how many city there are in which the employe name is aman ?" )
-                    lower_self_phrase = ' '.join(word.lower() for word in self.phrase)
-                    if count_keyword in lower_self_phrase:
-                        select_type.append('COUNT')
-
-                self.select_object.add_column(None, self.uniquify(select_type))
+        selections = []
+        start = 0
+        for index, word in enumerate(self.phrase):
+            if word not in aliases:
+                continue
+            operations = self._operations(self.phrase[start:index])
+            distinct = ['DISTINCT'] if 'DISTINCT' in operations else []
+            aggregates = [op for op in operations if op != 'DISTINCT']
+            if aggregates:
+                for aggregate in aggregates:
+                    selections.append((aliases[word], [aggregate] + distinct))
             else:
-                select_phrases = []
-                previous_index = 0
+                selections.append((aliases[word], distinct))
+            start = index + 1
 
-                for i in range(0, len(self.phrase)):
-                    for column_name in self.columns_of_select:
-                        if (self.phrase[i] == column_name) or (
-                                    self.phrase[i] in self.database_object.get_column_with_this_name(column_name).equivalences):
-                            select_phrases.append(self.phrase[previous_index:i + 1])
-                            previous_index = i + 1
-
-                select_phrases.append(self.phrase[previous_index:])
-
-                for i in range(0, len(select_phrases)):  # for each select phrase (i.e. column processing)
-                    select_type = []
-
-                    phrase = [word.lower() for word in select_phrases[i]]
-
-                    for keyword in self.average_keywords:
-                        if keyword in phrase:
-                            select_type.append('AVG')
-                    for keyword in self.count_keywords:
-                        if keyword in phrase:
-                            select_type.append('COUNT')
-                    for keyword in self.max_keywords:
-                        if keyword in phrase:
-                            select_type.append('MAX')
-                    for keyword in self.min_keywords:
-                        if keyword in phrase:
-                            select_type.append('MIN')
-                    for keyword in self.sum_keywords:
-                        if keyword in phrase:
-                            select_type.append('SUM')
-                    for keyword in self.distinct_keywords:
-                        if keyword in phrase:
-                            select_type.append('DISTINCT')
-
-                    if (i != len(select_phrases) - 1):
-                        column = self.get_column_name_with_alias_table(self.columns_of_select[i], table_of_from)
-                        self.select_object.add_column(column, self.uniquify(select_type))
-
-            self.select_objects.append(self.select_object)
+        for table in self.tables_of_from:
+            select = Select()
+            if not selections:
+                select.add_column(None, ['COUNT'] if 'COUNT' in self._operations(self.phrase) else [])
+            for column, operations in selections:
+                select.add_column(self.get_column_name_with_alias_table(column, table), operations)
+            self.select_objects.append(select)
 
     def join(self):
         Thread.join(self)
@@ -306,7 +294,12 @@ class WhereParser(Thread):
         return list(set(a) & set(b))
 
     def predict_operation_type(self, previous_column_offset, current_column_offset):
-        interval_offset = list(range(previous_column_offset, current_column_offset))
+        # A comparator in the preceding condition can also be the name of
+        # an aggregate (e.g. French "plus grand"). Only inspect this term.
+        boundaries = self.junction_keyword_offset + self.disjunction_keyword_offset
+        start = max((i + 1 for i in boundaries if previous_column_offset < i < current_column_offset),
+                    default=previous_column_offset)
+        interval_offset = list(range(start, current_column_offset))
         if (len(self.intersect(interval_offset, self.count_keyword_offset)) >= 1):
             return 'COUNT'
         elif (len(self.intersect(interval_offset, self.sum_keyword_offset)) >= 1):
@@ -325,6 +318,9 @@ class WhereParser(Thread):
             return any(current_column_offset <= index < next_column_offset for index in offsets)
 
         negated = found(self.negation_keyword_offset)
+        for offset, symbol in self.comparison_symbols.items():
+            if current_column_offset <= offset < next_column_offset:
+                return COMPARISONS[symbol] if negated else symbol
         if found(self.between_keyword_offset):
             return 'NOT BETWEEN' if negated else 'BETWEEN'
         if found(self.less_keyword_offset):
@@ -355,11 +351,13 @@ class WhereParser(Thread):
         self.disjunction_keyword_offset = []
         self.negation_keyword_offset = []
         self.like_keyword_offset = []
+        self.distinct_keyword_offset = []
+        self.comparison_symbols = {}
 
         keyword_groups = [
             (getattr(self, name + '_keywords'), getattr(self, name + '_keyword_offset'))
             for name in ('count', 'sum', 'average', 'max', 'min', 'greater', 'less',
-                         'between', 'junction', 'disjunction', 'negation', 'like')
+                         'between', 'junction', 'disjunction', 'negation', 'like', 'distinct')
         ]
         for phrase in self.phrases:
             lower = [word.lower() for word in phrase]
@@ -374,6 +372,9 @@ class WhereParser(Thread):
                     else:
                         continue
                     break
+
+                if phrase[i] in COMPARISONS:
+                    self.comparison_symbols[i] = phrase[i]
 
                 # Match complete words at every position. The first occurrence
                 # of "or" inside "score" must not hide a later OR connector.
@@ -405,7 +406,9 @@ class WhereParser(Thread):
 
                 value = self.columns_of_values_of_where[i] if i < len(self.columns_of_values_of_where) else None
                 operator = self.predict_operator(current, _next)
-                where_object.add_condition(junction, Condition(column, operation_type, operator, value))
+                distinct = operation_type is not None and any(
+                    previous <= offset < current for offset in self.distinct_keyword_offset)
+                where_object.add_condition(junction, Condition(column, operation_type, operator, value, distinct))
             self.where_objects.append(where_object)
 
     def join(self):
@@ -447,7 +450,7 @@ class GroupByParser(Thread):
                         for column in columns:
                             if (phrase[i] == column.name) or (phrase[i] in column.equivalences):
                                 column_with_alias = self.get_column_name_with_alias_table(column.name, table_of_from)
-                                group_by_object.set_column(column_with_alias)
+                                group_by_object.add_column(column_with_alias)
             self.group_by_objects.append(group_by_object)
 
     def join(self):
@@ -491,17 +494,22 @@ class OrderByParser(Thread):
             return 'ASC'
 
     def run(self):
-        for table_of_from in self.tables_of_from:
-            order_by_object = OrderBy()
+        aliases = {}
+        for table_name in self.database_dico:
+            for column in self.database_object.get_table_by_name(table_name).get_columns():
+                aliases[column.name] = column.name
+                for alias in column.equivalences:
+                    aliases.setdefault(alias, column.name)
+        for table in self.tables_of_from:
+            order = OrderBy()
             for phrase in self.phrases:
-                for i in range(0, len(phrase)):
-                    for table_name in self.database_dico:
-                        columns = self.database_object.get_table_by_name(table_name).get_columns()
-                        for column in columns:
-                            if (phrase[i] == column.name) or (phrase[i] in column.equivalences):
-                                column_with_alias = self.get_column_name_with_alias_table(column.name, table_of_from)
-                                order_by_object.add_column(column_with_alias, self.predict_order(phrase))
-            self.order_by_objects.append(order_by_object)
+                positions = [i for i, word in enumerate(phrase) if word in aliases]
+                for index, position in enumerate(positions):
+                    start = 0 if index == 0 else position
+                    end = positions[index + 1] if index + 1 < len(positions) else len(phrase)
+                    column = self.get_column_name_with_alias_table(aliases[phrase[position]], table)
+                    order.add_column(column, self.predict_order(phrase[start:end]))
+            self.order_by_objects.append(order)
 
     def join(self):
         Thread.join(self)
@@ -545,8 +553,8 @@ class Parser:
         self.less_keywords = config.get_less_keywords()
         self.between_keywords = config.get_between_keywords()
         self.order_by_keywords = config.get_order_by_keywords()
-        self.asc_keywords = config.get_asc_keywords()
-        self.desc_keywords = config.get_desc_keywords()
+        self.asc_keywords = config.get_asc_keywords() + ['asc']
+        self.desc_keywords = config.get_desc_keywords() + ['desc']
         self.group_by_keywords = config.get_group_by_keywords()
         self.negation_keywords = config.get_negation_keywords()
         self.equal_keywords = config.get_equal_keywords()
@@ -584,17 +592,21 @@ class Parser:
             if len(token) < 2 or not token.endswith(quote):
                 raise ParsingException("Unclosed quoted value.")
             token = token[1:-1].replace(quote * 2, quote)
+        elif re.fullmatch(r"[+-]?[0-9]+,[0-9]+", token):
+            token = token.replace(",", ".")
         text = token.lower().replace("'", "''")
         return "'%" + text + "%'" if like else "'" + text + "'"
 
     def _extract_values(self, sentence, stopwords_filter):
         # Read a literal only after a column and a complete operator. Removing
         # it from the grammar keeps quoted schema names and keywords literal.
-        tokens = re.findall(r"""'(?:''|[^'])*'|"(?:""|[^"])*"|[^\s,:=!?]+|[:=]""",
-                            self.remove_accents(sentence.strip().rstrip('?!;., ')))
+        tokens = re.findall(
+            r"""'(?:''|[^'])*'|"(?:""|[^"])*"|[+-]?[0-9]+,[0-9]+(?=[\s,]|$)|[^\s,:=!?<>]+|>=|<=|!=|<>|[:=<>]""",
+            self.remove_accents(sentence.strip().rstrip('?!;., ')),
+        )
         lower = [token.lower() for token in tokens]
         operators = (self.equal_keywords + self.like_keywords + self.greater_keywords +
-                     self.less_keywords + self.negation_keywords + self.between_keywords + [':', '='])
+                     self.less_keywords + self.negation_keywords + self.between_keywords + [':'] + list(COMPARISONS))
         patterns = sorted((op.split() for op in operators if op), key=len, reverse=True)
         tables = set()
         columns = set()
@@ -606,7 +618,7 @@ class Parser:
 
         schema = {name.lower(): name for name in sorted(tables | columns)}
         delimiters = set(self.junction_keywords + self.disjunction_keywords +
-                         self.order_by_keywords + self.group_by_keywords)
+                         self.order_by_keywords + self.group_by_keywords) | FILTER_WORDS
         ignored = set()
         if stopwords_filter is not None:
             # Filtering the original sentence would remove "between", "and",
@@ -630,10 +642,24 @@ class Parser:
                     match = next((p for p in patterns if lower[i:i + len(p)] == p), None)
                     if match is None:
                         break
-                    comparisons.append(' '.join(match))
-                    grammar.extend(match)
+                    comparison = ' '.join(match)
+                    comparisons.append(comparison)
                     i += len(match)
+                    # In "less than or equal to" the OR belongs to this
+                    # comparison, not to the following predicate.
+                    if (comparison in self.less_keywords + self.greater_keywords
+                            and i < len(lower) and lower[i] in self.disjunction_keywords):
+                        equal = next((p for p in patterns if ' '.join(p) in self.equal_keywords
+                                      and lower[i + 1:i + 1 + len(p)] == p), None)
+                        if equal:
+                            match = ['<=' if comparison in self.less_keywords else '>=']
+                            i += 1 + len(equal)
+                    grammar.extend(match)
                 if comparisons:
+                    explicit = set(COMPARISONS).union(self.less_keywords, self.greater_keywords,
+                                                      self.between_keywords, self.like_keywords)
+                    if sum(op in explicit for op in comparisons) > 1:
+                        raise ParsingException("Conflicting comparison operators.")
                     if i >= len(tokens) or lower[i] in delimiters:
                         raise ParsingException("Missing comparison value.")
                     if any(op in self.between_keywords for op in comparisons):
@@ -661,7 +687,45 @@ class Parser:
                 elif in_table and word in columns:
                     has_column = True
             i += 1
+        if values and grammar[-1] in self.junction_keywords + self.disjunction_keywords:
+            raise ParsingException("Missing condition after a conjunction.")
         return grammar, values
+
+    def _apply_filters(self, query, filters):
+        conditions = filters.get_conditions()
+        if not any(condition.column_type for _, condition in conditions):
+            query.set_where(filters)
+            return
+        if not query.group_by.get_columns() and not query.select.has_aggregate():
+            raise ParsingException("An aggregate condition needs a grouped or aggregate query.")
+        if (any(not condition.column_type for _, condition in conditions)
+                and any(junction == 'OR' for junction, _ in conditions)):
+            raise ParsingException("Cannot mix row and aggregate conditions with OR.")
+
+        rows, groups = Where(), Having()
+        for junction, condition in conditions:
+            if not condition.column_type:
+                rows.add_condition(junction, condition)
+                continue
+            # Aggregate expressions have no column affinity in SQLite.
+            # AVG(score) > '5' compares numbers with text instead of values.
+            table, field = condition.column.rsplit('.', 1)
+            column = self.database_object.get_table_by_name(table).get_column_by_name(field)
+            if (condition.column_type in ('COUNT', 'SUM', 'AVG') or column.type not in ('string', 'date')):
+                if isinstance(condition.value, list):
+                    condition.value = [self._numeric_bound(bound) for bound in condition.value]
+                else:
+                    condition.value = self._numeric_bound(condition.value)
+            groups.add_condition(junction, condition)
+        query.set_where(rows)
+        query.set_having(groups)
+
+    @staticmethod
+    def _numeric_bound(value):
+        match = re.fullmatch(r"'([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))'", value)
+        if not match:
+            raise ParsingException("Numeric aggregate comparisons need numeric values.")
+        return match.group(1)
 
     def parse_sentence(self, sentence, stopwordsFilter=None):
         number_of_table = 0
@@ -702,7 +766,7 @@ class Parser:
                         break
                     else:
                         if (number_of_table != 0) and (number_of_where_column == 0) and (i == (len(words) - 1)):
-                            from_phrase = words[len(select_phrase):]
+                            from_phrase = words[len(select_phrase):last_table_position + 1]
 
         where_phrase = words[len(select_phrase) + len(from_phrase):]
 
@@ -753,88 +817,72 @@ class Parser:
         if len(tables_of_from) == 0:
             raise ParsingException("No table name found in sentence!")
 
+        # Keep each ordering phrase separate. Aggregate predicates may
+        # follow the grouping keys, as in "group by dept having sum score".
+        filters = []
         group_by_phrase = []
         order_by_phrase = []
-        new_where_phrase = []
-        previous_index = 0
-        previous_phrase_type = 0
-        yet_where = 0
+        current = filters
+        for word in where_phrase:
+            if word in self.group_by_keywords:
+                current = []
+                group_by_phrase.append(current)
+            elif word in self.order_by_keywords:
+                current = []
+                order_by_phrase.append(current)
+            elif word == 'having' and current is not filters:
+                current = filters
+                if current:
+                    current.extend(self.junction_keywords[:1])
+            current.append(word)
 
-        for i in range(0, len(where_phrase)):
-            if where_phrase[i] in self.order_by_keywords:
-                if yet_where > 0:
-                    if previous_phrase_type == 1:
-                        order_by_phrase.append(where_phrase[previous_index:i])
-                    elif previous_phrase_type == 2:
-                        group_by_phrase.append(where_phrase[previous_index:i])
-                else:
-                    new_where_phrase.append(where_phrase[previous_index:i])
-                previous_index = i
-                previous_phrase_type = 1
-                yet_where += 1
-            if where_phrase[i] in self.group_by_keywords:
-                if yet_where > 0:
-                    if previous_phrase_type == 1:
-                        order_by_phrase.append(where_phrase[previous_index:i])
-                    elif previous_phrase_type == 2:
-                        group_by_phrase.append(where_phrase[previous_index:i])
-                else:
-                    new_where_phrase.append(where_phrase[previous_index:i])
-                previous_index = i
-                previous_phrase_type = 2
-                yet_where += 1
+        # Unrecognized or missing conditions must not broaden a query. The
+        # conjunction within a BETWEEN has already been consumed as a value.
+        for index, word in enumerate(filters):
+            if word in FILTER_WORDS:
+                connectors = set(self.junction_keywords + self.disjunction_keywords)
+                terms = 1 + sum(token in connectors for token in filters[index + 1:])
+                if terms > len(columns_of_values_of_where):
+                    raise ParsingException("Missing or unknown condition column.")
+                break
 
-        if previous_phrase_type == 1:
-            order_by_phrase.append(where_phrase[previous_index:])
-        elif previous_phrase_type == 2:
-            group_by_phrase.append(where_phrase[previous_index:])
-        else:
-            new_where_phrase.append(where_phrase)
+        select_parser = SelectParser(columns_of_select, tables_of_from, select_phrase, self.count_keywords,
+                                     self.sum_keywords, self.average_keywords, self.max_keywords, self.min_keywords,
+                                     self.distinct_keywords, self.database_dico, self.database_object)
+        from_parser = FromParser(tables_of_from, columns_of_select, columns_of_where, self.database_object)
+        where_parser = WhereParser([filters], tables_of_from, columns_of_values_of_where,
+                                   self.count_keywords, self.sum_keywords, self.average_keywords, self.max_keywords,
+                                   self.min_keywords, self.greater_keywords, self.less_keywords,
+                                   self.between_keywords, self.negation_keywords, self.junction_keywords,
+                                   self.disjunction_keywords, self.like_keywords, self.distinct_keywords,
+                                   self.database_dico, self.database_object)
+        group_by_parser = GroupByParser(group_by_phrase, tables_of_from, self.database_dico, self.database_object)
+        order_by_parser = OrderByParser(order_by_phrase, tables_of_from, self.asc_keywords, self.desc_keywords,
+                                        self.database_dico, self.database_object)
 
-        try:
-            select_parser = SelectParser(columns_of_select, tables_of_from, select_phrase, self.count_keywords,
-                                         self.sum_keywords, self.average_keywords, self.max_keywords, self.min_keywords,
-                                         self.distinct_keywords, self.database_dico, self.database_object)
-            from_parser = FromParser(tables_of_from, columns_of_select, columns_of_where, self.database_object)
-            where_parser = WhereParser(new_where_phrase, tables_of_from, columns_of_values_of_where,
-                                       self.count_keywords, self.sum_keywords, self.average_keywords, self.max_keywords,
-                                       self.min_keywords, self.greater_keywords, self.less_keywords,
-                                       self.between_keywords, self.negation_keywords, self.junction_keywords,
-                                       self.disjunction_keywords, self.like_keywords, self.distinct_keywords,
-                                       self.database_dico, self.database_object)
-            group_by_parser = GroupByParser(group_by_phrase, tables_of_from, self.database_dico, self.database_object)
-            order_by_parser = OrderByParser(order_by_phrase, tables_of_from, self.asc_keywords, self.desc_keywords,
-                                            self.database_dico, self.database_object)
-
-            select_parser.start()
-            from_parser.start()
-            where_parser.start()
-            group_by_parser.start()
-            order_by_parser.start()
-
-            queries = from_parser.join()
-        except:
-            raise ParsingException("Parsing error occured in thread!")
-
+        # Run the CPU-only passes in the calling thread. Launching five
+        # threads per sentence hid exceptions and could leave partial clauses.
+        from_parser.run()
+        queries = from_parser.queries
         if isinstance(queries, ParsingException):
             raise queries
-
-        try:
-            select_objects = select_parser.join()
-            where_objects = where_parser.join()
-            group_by_objects = group_by_parser.join()
-            order_by_objects = order_by_parser.join()
-        except:
-            raise ParsingException("Parsing error occured in thread!")
+        select_parser.run()
+        where_parser.run()
+        group_by_parser.run()
+        order_by_parser.run()
 
         for i in range(0, len(queries)):
             query = queries[i]
-            query.set_select(select_objects[i])
-            for _, condition in where_objects[i].get_conditions():
+            query.set_select(select_parser.select_objects[i])
+            for _, condition in where_parser.where_objects[i].get_conditions():
                 if condition.value is None:
                     raise ParsingException("Missing comparison value for " + condition.column + ".")
-            query.set_where(where_objects[i])
-            query.set_group_by(group_by_objects[i])
-            query.set_order_by(order_by_objects[i])
+            query.set_group_by(group_by_parser.group_by_objects[i])
+            query.set_order_by(order_by_parser.order_by_objects[i])
+            if group_by_phrase and not query.group_by.get_columns():
+                raise ParsingException("Missing GROUP BY column.")
+            if order_by_phrase and not query.order_by.get_columns():
+                raise ParsingException("Missing ORDER BY column.")
+            self._apply_filters(query, where_parser.where_objects[i])
 
         return queries

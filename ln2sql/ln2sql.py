@@ -4,6 +4,7 @@ import os
 from .database import Database
 from .langConfig import LangConfig
 from .parser import Parser
+from .parsingException import ParsingException
 from .stopwordFilter import StopwordFilter
 from .thesaurus import Thesaurus
 from .constants import without_color
@@ -42,11 +43,19 @@ class Ln2sql:
 
         self.parser = Parser(database, config)
         self.json_output_path = json_output_path
+        # Input paths are resolved relative to this package, while output
+        # paths are relative to the caller's working directory.
+        self._inputs = {
+            os.path.normcase(os.path.realpath(os.path.join(os.path.dirname(__file__), path)))
+            for path in (database_path, language_path, thesaurus_path, stopwords_path) if path
+        }
 
     def get_query(self, input_sentence):
         queries = self.parser.parse_sentence(input_sentence, self.stopwordsFilter)
 
         if self.json_output_path:
+            if os.path.normcase(os.path.realpath(self.json_output_path)) in self._inputs:
+                raise ParsingException("JSON output must be separate from input files.")
             write_queries(queries, self.json_output_path)
 
         full_query = ''
