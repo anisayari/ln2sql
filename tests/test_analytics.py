@@ -173,3 +173,65 @@ def test_output_rechecked_after_path_changes(schema, tmp_path):
     with pytest.raises(ParsingException, match="separate"):
         engine.get_query("Show name of emp")
     assert words.read_text(encoding="utf-8") == "from"
+
+
+@pytest.mark.parametrize("predicate, expected", [
+    ("score is null", [6]),
+    ("score is not NULL", [1, 2, 3, 4, 5]),
+    ("score = null or score < 5", [3, 6]),
+    ("score != null and name is alex", [1, 3]),
+    ("score <> null and score between 3 and 5", [1, 2, 3]),
+    ("score is 'null'", []),
+])
+def test_null_predicate_results(schema, db, predicate, expected):
+    engine = Ln2sql(schema, "lang_store/english.csv", stopwords_path="stopwords/english.txt")
+    sql = engine.get_query("Show id of emp where " + predicate + " ordered by id")
+    assert db.execute(sql).fetchall() == [(identifier,) for identifier in expected]
+
+
+@pytest.mark.parametrize("predicate, operator, value, expected", [
+    ("est null", "IS", None, [(6,)]),
+    ("n'est pas null", "IS NOT", None, [(1,), (2,), (3,), (4,), (5,)]),
+    ("est 'null'", "=", "'null'", []),
+])
+def test_null_json_and_french_predicate(schema, db, tmp_path, predicate, operator, value, expected):
+    output = tmp_path / "query.json"
+    engine = Ln2sql(schema, "lang_store/french.csv", json_output_path=output)
+    sql = engine.get_query("Montre id de emp dont score " + predicate + " ordonné par id")
+    assert db.execute(sql).fetchall() == expected
+    assert json.loads(output.read_text())["where"]["condition"] == [
+        {"column": "score", "operator": operator, "value": value}
+    ]
+
+
+def test_null_aggregate_can_match_a_group_with_no_measured_score(schema, db, tmp_path):
+    output = tmp_path / "query.json"
+    engine = Ln2sql(schema, "lang_store/english.csv", json_output_path=output)
+    sql = engine.get_query("Show id and average score of emp grouped by id having average score is null")
+    assert db.execute(sql).fetchall() == [(6, None)]
+    assert json.loads(output.read_text())["having"]["condition"] == [
+        {"column": "score", "type": "AVG", "operator": "IS", "value": None}
+    ]
+
+
+@pytest.mark.parametrize("predicate", ["score > null", "score between null and 5",
+                                       "score between 1 and null", "name like null"])
+def test_null_is_not_a_range_bound_or_pattern(schema, tmp_path, predicate):
+    output = tmp_path / "query.json"
+    output.write_text("previous")
+    engine = Ln2sql(schema, "lang_store/english.csv", json_output_path=output)
+    with pytest.raises(ParsingException, match="NULL"):
+        engine.get_query("Show id of emp where " + predicate)
+    assert output.read_text() == "previous"
+
+
+def test_literal_null_does_not_match_missing_text(schema):
+    engine = Ln2sql(schema, "lang_store/english.csv")
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.execute("CREATE TABLE emp(id INTEGER, name TEXT)")
+        connection.executemany("INSERT INTO emp VALUES (?, ?)", [(1, "null"), (2, None), (3, "")])
+        connection.execute("PRAGMA query_only=ON")
+        for predicate, expected in [("is null", [(2,)]), ("is 'null'", [(1,)]),
+                                    ("is not null", [(1,), (3,)])]:
+            sql = engine.get_query("Show id of emp where name " + predicate + " ordered by id")
+            assert connection.execute(sql).fetchall() == expected

@@ -23,6 +23,7 @@ def result_ids(sentence):
             (1, "o'brien", -2.5), (2, "city is order", 0), (3, "hill and valley", 3),
             (4, "alpha", 8.5), (5, "beta", 12),
         ])
+        db.execute("PRAGMA query_only=ON")
         return sorted(row[0] for row in db.execute(sql))
 
 

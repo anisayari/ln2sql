@@ -215,7 +215,7 @@ class Condition(_JsonClause):
         condition = {
             "column": self.get_just_column_name(str(self.column)),
             "operator": str(self.operator),
-            "value": self.value,
+            "value": None if self.operator in ("IS", "IS NOT") and self.value == "NULL" else self.value,
         }
         if self.column_type:
             condition["type"] = str(self.column_type) + " DISTINCT" if self.distinct else self.column_type

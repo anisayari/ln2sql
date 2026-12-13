@@ -148,6 +148,12 @@ inside a single-quoted value. The configured stopword list preserves comparison
 keywords. Review the generated SQL before using it. The parser normalizes case
 and accents and cannot resolve every natural-language ambiguity.
 
+Use `score is null` or `score is not null` to test for missing values.
+The symbolic forms `= null`, `!= null` and `<> null` work in row and
+aggregate filters. JSON records the operator as `IS` or `IS NOT` and the
+value as JSON `null`. Quote `'null'` to match the four letters as text.
+An unquoted null cannot be a range bound or a LIKE pattern.
+
 ## Aggregates and sorting
 
 An aggregate can be repeated on the same column. Specify a direction after

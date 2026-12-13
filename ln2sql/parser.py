@@ -406,6 +406,10 @@ class WhereParser(Thread):
 
                 value = self.columns_of_values_of_where[i] if i < len(self.columns_of_values_of_where) else None
                 operator = self.predict_operator(current, _next)
+                if value == "NULL":
+                    if operator not in ("=", "!=", "<>"):
+                        raise ParsingException("NULL needs an equality or inequality comparison.")
+                    operator = "IS" if operator == "=" else "IS NOT"
                 distinct = operation_type is not None and any(
                     previous <= offset < current for offset in self.distinct_keyword_offset)
                 where_object.add_condition(junction, Condition(column, operation_type, operator, value, distinct))
@@ -587,6 +591,10 @@ class Parser:
 
     @staticmethod
     def _literal(token, like=False):
+        if token.lower() == "null":
+            if like:
+                raise ParsingException("NULL cannot be a LIKE pattern.")
+            return "NULL"
         if token.startswith(("'", '"')):
             quote = token[0]
             if len(token) < 2 or not token.endswith(quote):
@@ -666,6 +674,8 @@ class Parser:
                         if (i + 2 >= len(tokens) or lower[i + 1] not in self.junction_keywords or
                                 lower[i + 2] in delimiters):
                             raise ParsingException("BETWEEN needs two values joined by AND.")
+                        if "null" in (lower[i], lower[i + 2]):
+                            raise ParsingException("NULL cannot be a BETWEEN bound.")
                         values.append([self._literal(tokens[i]), self._literal(tokens[i + 2])])
                         i += 3
                     else:
@@ -711,7 +721,8 @@ class Parser:
             # AVG(score) > '5' compares numbers with text instead of values.
             table, field = condition.column.rsplit('.', 1)
             column = self.database_object.get_table_by_name(table).get_column_by_name(field)
-            if (condition.column_type in ('COUNT', 'SUM', 'AVG') or column.type not in ('string', 'date')):
+            if condition.value != "NULL" and (
+                    condition.column_type in ('COUNT', 'SUM', 'AVG') or column.type not in ('string', 'date')):
                 if isinstance(condition.value, list):
                     condition.value = [self._numeric_bound(bound) for bound in condition.value]
                 else:
