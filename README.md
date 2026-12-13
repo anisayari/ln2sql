@@ -158,6 +158,11 @@ An unquoted null cannot be a range bound or a LIKE pattern.
 
 An aggregate can be repeated on the same column. Specify a direction after
 each ordering key. A key with no direction sorts in ascending order.
+For grouped results, repeat the aggregate in the sorting phrase, for example
+`ordered by count distinct name descending and cityId ascending`. This
+orders by the number of unique names, using the city ID to resolve ties.
+Aggregate sort keys include a `type` such as `COUNT DISTINCT` in JSON.
+Ordinary sort keys keep only `column` and `order`.
 
 ```sh
 python3 -m ln2sql -d database_store/city.sql -l lang_store/english.csv -i "Show minimum score and maximum score and average score of emp"

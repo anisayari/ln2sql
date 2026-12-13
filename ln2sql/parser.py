@@ -63,6 +63,11 @@ class SelectParser(Thread):
                         break
         return operations
 
+    def column_operations(self, phrase):
+        operations = self._operations(phrase)
+        distinct = ['DISTINCT'] if 'DISTINCT' in operations else []
+        return [[op] + distinct for op in operations if op != 'DISTINCT'] or [distinct]
+
     def run(self):
         # Deduplicate the schema lookup, never the positions in the sentence.
         # The same column may have several distinct aggregates.
@@ -77,14 +82,8 @@ class SelectParser(Thread):
         for index, word in enumerate(self.phrase):
             if word not in aliases:
                 continue
-            operations = self._operations(self.phrase[start:index])
-            distinct = ['DISTINCT'] if 'DISTINCT' in operations else []
-            aggregates = [op for op in operations if op != 'DISTINCT']
-            if aggregates:
-                for aggregate in aggregates:
-                    selections.append((aliases[word], [aggregate] + distinct))
-            else:
-                selections.append((aliases[word], distinct))
+            for operations in self.column_operations(self.phrase[start:index]):
+                selections.append((aliases[word], operations))
             start = index + 1
 
         for table in self.tables_of_from:
@@ -463,9 +462,11 @@ class GroupByParser(Thread):
 
 
 class OrderByParser(Thread):
-    def __init__(self, phrases, tables_of_from, asc_keywords, desc_keywords, database_dico, database_object):
+    def __init__(self, phrases, tables_of_from, asc_keywords, desc_keywords, database_dico, database_object,
+                 column_operations=None):
         Thread.__init__(self)
         self.order_by_objects = []
+        self.column_operations = column_operations
         self.phrases = phrases
         self.tables_of_from = tables_of_from
         self.asc_keywords = asc_keywords
@@ -512,7 +513,13 @@ class OrderByParser(Thread):
                     start = 0 if index == 0 else position
                     end = positions[index + 1] if index + 1 < len(positions) else len(phrase)
                     column = self.get_column_name_with_alias_table(aliases[phrase[position]], table)
-                    order.add_column(column, self.predict_order(phrase[start:end]))
+                    direction = self.predict_order(phrase[start:end])
+                    # The aggregate precedes its argument, while the direction
+                    # normally follows it. Keep both local to this key.
+                    prefix = phrase[positions[index - 1] + 1 if index else 0:position]
+                    kinds = self.column_operations(prefix) if self.column_operations else [[]]
+                    for kind in kinds:
+                        order.add_column(column, direction, kind)
             self.order_by_objects.append(order)
 
     def join(self):
@@ -869,7 +876,7 @@ class Parser:
                                    self.database_dico, self.database_object)
         group_by_parser = GroupByParser(group_by_phrase, tables_of_from, self.database_dico, self.database_object)
         order_by_parser = OrderByParser(order_by_phrase, tables_of_from, self.asc_keywords, self.desc_keywords,
-                                        self.database_dico, self.database_object)
+                                        self.database_dico, self.database_object, select_parser.column_operations)
 
         # Run the CPU-only passes in the calling thread. Launching five
         # threads per sentence hid exceptions and could leave partial clauses.
@@ -894,6 +901,9 @@ class Parser:
                 raise ParsingException("Missing GROUP BY column.")
             if order_by_phrase and not query.order_by.get_columns():
                 raise ParsingException("Missing ORDER BY column.")
+            if (query.order_by.has_aggregate() and not query.group_by.get_columns()
+                    and not query.select.has_aggregate()):
+                raise ParsingException("An aggregate ordering needs a grouped or aggregate query.")
             self._apply_filters(query, where_parser.where_objects[i])
 
         return queries

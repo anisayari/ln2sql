@@ -62,10 +62,11 @@ class Select(_JsonClause):
     def has_aggregate(self):
         return any(self.aggregate(kind) for _, kind in self.columns)
 
-    def print_column(self, selection):
+    @staticmethod
+    def print_column(selection):
         column, kind = selection
         expression = '*' if column is None else str(column)
-        aggregate = self.aggregate(kind)
+        aggregate = Select.aggregate(kind)
         if aggregate:
             distinct = 'DISTINCT ' if column is not None and 'DISTINCT' in kind else ''
             return (Color.BOLD + aggregate + '(' + distinct + Color.END + expression +
@@ -300,30 +301,37 @@ class OrderBy(_JsonClause):
     def __init__(self):
         self.columns = []
 
-    def add_column(self, column, order):
-        if [column, order] not in self.columns:
-            self.columns.append([column, order])
+    def add_column(self, column, order, kind=None):
+        # Keep the original pair for ordinary keys.
+        key = [column, order]
+        if Select.aggregate(kind):
+            key.append(kind)
+        if key not in self.columns:
+            self.columns.append(key)
 
     def get_columns(self):
         return self.columns
 
+    def has_aggregate(self):
+        return any(len(key) == 3 for key in self.columns)
+
     def __str__(self):
-        if self.columns != []:
-            string = Color.BOLD + 'ORDER BY ' + Color.END
-            for i in range(0, len(self.columns)):
-                if i == (len(self.columns) - 1):
-                    string += self.columns[i][0] + ' ' + Color.BOLD + self.columns[i][1] + Color.END
-                else:
-                    string += self.columns[i][0] + ' ' + Color.BOLD + self.columns[i][1] + Color.END + ', '
-            return '\n' + string
-        else:
+        if not self.columns:
             return ''
+        terms = []
+        for column, order, *kinds in self.columns:
+            expression = Select.print_column((column, kinds[0] if kinds else []))
+            terms.append(expression + ' ' + Color.BOLD + order + Color.END)
+        return '\n' + Color.BOLD + 'ORDER BY ' + Color.END + ', '.join(terms)
 
     def to_dict(self):
-        return _columns([
-            {"column": str(name), "order": str(order)}
-            for name, order in self.columns
-        ])
+        items = []
+        for column, order, *kinds in self.columns:
+            item = {"column": str(column), "order": str(order)}
+            if kinds:
+                item["type"] = " ".join(kinds[0])
+            items.append(item)
+        return _columns(items)
 
 
 class Query():

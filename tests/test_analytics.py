@@ -235,3 +235,54 @@ def test_literal_null_does_not_match_missing_text(schema):
                                     ("is not null", [(1,), (3,)])]:
             sql = engine.get_query("Show id of emp where name " + predicate + " ordered by id")
             assert connection.execute(sql).fetchall() == expected
+
+
+@pytest.mark.parametrize("operation, expected", [
+    ("average score", [("b", 7.0), ("a", 5.0)]),
+    ("sum score", [("b", 21), ("a", 10)]),
+    ("count score", [("b", 3), ("a", 2)]),
+    ("count distinct name", [("b", 3), ("a", 2)]),
+    ("maximum score", [("b", 9), ("a", 5)]),
+    ("minimum score", [("a", 5), ("b", 3)]),
+])
+def test_order_by_aggregate_uses_each_group_result(schema, db, operation, expected):
+    engine = Ln2sql(schema, "lang_store/english.csv", stopwords_path="stopwords/english.txt")
+    sql = engine.get_query(f"Show dept and {operation} of emp grouped by dept ordered by {operation} desc")
+    assert db.execute(sql).fetchall() == expected
+
+
+def test_repeated_sort_column_keeps_each_operation_and_direction(schema, db, tmp_path):
+    output = tmp_path / "query.json"
+    engine = Ln2sql(schema, "lang_store/english.csv", json_output_path=output)
+    sql = engine.get_query(
+        "Show name and count score and average score of emp grouped by name "
+        "ordered by count score descending and average score descending and name ascending"
+    )
+    assert db.execute(sql).fetchall() == [("bob", 2, 7.0), ("alex", 2, 4.0), ("cara", 1, 9.0)]
+    assert json.loads(output.read_text())["order_by"]["columns"] == [
+        {"column": "emp.score", "order": "DESC", "type": "COUNT"},
+        {"column": "emp.score", "order": "DESC", "type": "AVG"},
+        {"column": "emp.name", "order": "ASC"},
+    ]
+
+
+def test_french_order_by_distinct_aggregate_with_join(schema, db, tmp_path):
+    output = tmp_path / "query.json"
+    engine = Ln2sql(schema, "lang_store/french.csv", json_output_path=output,
+                    stopwords_path="stopwords/french.txt")
+    sql = engine.get_query(
+        "Montre label et nombre distinct name de emp groupé par label ordonné par nombre distinct name décroissant"
+    )
+    assert db.execute(sql).fetchall() == [("south", 3), ("north", 2)]
+    assert json.loads(output.read_text())["order_by"] == {
+        "column": "emp.name", "type": "COUNT DISTINCT", "order": "DESC"
+    }
+
+
+def test_order_by_aggregate_needs_grouping_or_aggregate_selection(schema, tmp_path):
+    output = tmp_path / "query.json"
+    output.write_text("previous")
+    engine = Ln2sql(schema, "lang_store/english.csv", json_output_path=output)
+    with pytest.raises(ParsingException):
+        engine.get_query("Show name of emp ordered by average score")
+    assert output.read_text() == "previous"
